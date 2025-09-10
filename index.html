@@ -5,8 +5,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="chrome=1" />
     <title>
-        P1144 Relocation Semantics | GSoC @ HPX
-        2023
+        Domain Customization in stdexec | Design and Implementation Guide 2025
     </title>
     <link rel="icon" href="./img/stellar_group_little_icon.png" />
     <link rel="stylesheet" href="stylesheets/styles.css" />
@@ -14,450 +13,741 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/vivus/0.4.6/vivus.min.js"></script>
     <meta name="viewport" content="width=device-width" />
     <!--[if lt IE 9]>
-            <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
-        <![endif]-->
+        <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
 </head>
 
 <body>
     <div class="wrapper">
+        <!-- HEADER SECTION -->
         <header>
-            <a href="https://stellar-group.org/libraries/hpx/">
-                <img src="./img/stellar_group_icon.svg" width="300px" />
+            <a href="https://github.com/charan-003">
+                <img src="./img/stellar_group_icon.svg" width="300px" alt="Sai Charan - C++ Developer" />
             </a>
         </header>
+
+        <!-- MAIN CONTENT SECTION -->
         <section>
-            <h1>Relocation Semantics in the HPX Library</h1>
+            <!-- TITLE AND METADATA -->
+            <h1>Domain Customization in stdexec</h1>
             <h3>
-                <strong><a href="https://summerofcode.withgoogle.com/" target="_blank">Google Summer of Code
-                        2023</a></strong>
+                <strong>Design and Implementation Guide</strong>
                 @
-                <strong><a href="https://stellar-group.org/libraries/hpx/" target="_blank">
-                        HPX by the Ste||ar group</a></strong>
+                <strong>2024</strong>
             </h3>
 
             <p>
                 <span class="nameContainer">
-                    <strong>Isidoros Tsaousis-Seiras</strong>
-                    <a href="https://www.github.com/isidorostsa" target="_blank">
+                    <strong>Sai Charan Arvapally</strong>
+                    <a href="https://www.github.com/charan-003" target="_blank">
                         <img src="./img/github.svg" width="15px" />
                     </a>
                 </span>
                 <br />
-                Aristotle's University of Thessaloniki
+                University of Alberta, Canada
                 <br />
-                <a href="https://github.com/STEllAR-GROUP/hpx/commits?author=isidorostsa&until=2023-09-12"
-                    target="_blank">Commits on GitHub</a>
+                <a href="https://github.com/STEllAR-GROUP/hpx/pull/6746" target="_blank">View Project on GitHub</a>
             </p>
 
-            <h2>Motivation</h2>
-
+            <!-- ABSTRACT SECTION -->
+            <h2>Abstract</h2>
             <p>
-                HPX provides highly optimized facilities to ensure maximal
-                resource utilization.
-                However there is still performance to be gained in object
-                movement tasks. Proposal
-                <a href="https://isocpp.org/files/papers/P1144R8.html">P1144</a>
-                introduces the idea
-                of <i>relocation</i>. A facility used to hide the
-                boilerplate of object relocation, and optimize it when
-                possible. Essentially, when relocating a buffer of objects,
-                the <code>uninitialized_relocate</code>
-                algorithm will determine if it is valid to reduce multiple
-                move-constructor and destructor calls to a
-                single <code>memcpy()</code>. This improvement impacts key
-                primitives like <code>vector.reserve()</code>, leading to
-                speedup in higher-level programs.
-                <br />
-            </p>
-            <h2>Approach</h2>
-
-            <p>
-                There are two main steps to implement relocation semantics.
-                First, we need to
-                determine if a type is trivially relocatable. Second, we
-                need to implement the
-                relocation mechanism. There is also a third step, which is
-                specific to HPX,
-                and that is to implement the parallelized version of the
-                procedure.
+                This paper presents a comprehensive guide to domain customization in <code>stdexec</code>, 
+                enabling scheduler authors to provide optimized implementations of sender algorithms. 
+                Domain customization allows execution contexts to intercept and transform sender 
+                expressions before they are connected to receivers, enabling substantial performance 
+                optimizations while maintaining composability.
             </p>
 
-            <h3>1&rpar; Detecting trivial relocatability</h3>
-
-            <p>
-                Most, but not all types happen to be agnostic to their location in memory.
-                That is, they can be moved around without any special care. For
-                a complete list of such types, see <a
-                    href="https://quuxplusone.github.io/blog/2019/02/20/p1144-what-types-are-relocatable/"
-                    target="_blank">here</a>.
-                To understand this better, let's delve into some examples.
-            </p>
-
-            <hr>
-
-            <p>
-                For example, an <code>std::vector</code> object <b>is</b> trivially
-                relocatable, because it is just a wrapper around pointer to a buffer.
-                This is what <i>trivially relocating</i> it looks like:
-            </p>
-            <div style="text-align: center;">
-                <img src="./img/vector_relocation_no_border.svg" width="75%" />
-                <figcaption>Trivial relocation of a vector</figcaption>
-            </div>
-            <br />
-            <p>
-                It is perfectly safe to <code>memcpy</code> an <code>std::vector</code>
-                to a new location and deallocate the memory holding the old object. That is because:
-            </p>
-            <ul style="margin-top: -10px;">
-                <li>No destructor will be called and thus the buffer will
-                    stay intact</li>
-                <li>The new vector will take care of deallocating the buffer
-                    when it is destroyed</li>
-            </ul>
-            <hr>
-            <p>
-                In contrast, an <code>std::string</code> <b>is not</b>
-                trivially relocatable (<i>in libstdc++</i>), because
-                it contains a pointer to an internal buffer (used
-                for small string optimization). This is what attempting to <i>trivially relocate</i> it would look like:
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/string_relocation_no_border.svg" width="85%" />
-                <figcaption>Invalid trivial relocation of an std::string</figcaption>
-            </div>
-            <br />
-            <p>
-                The copied object will point to the same buffer as the
-                original, so when the memory holding the original object is
-                freed, the copied one will be left with a dangling pointer.
-            </p>
-            <hr>
-            <p>
-                Another example of a <b>non</b>-trivially relocatable type
-                is <code>std::list</code> (<i>in libc++ and libstdc++</i>). It is a circularly
-                linked list, so the last element points to the first. This is what attempting to <i>trivially
-                    relocate</i> it would look like:
-            </p>
-            <div style="text-align: center;">
-                <img src="./img/list_relocation_no_border.svg" width="75%" />
-                <figcaption>Invalid trivial relocation of an std::list</figcaption>
-            </div>
-            <br />
-            <p>
-                If we were to <code>memcpy</code> the list (the first node)
-                to a new location, the last element would
-                still point to the old location, so after freeing,
-                that pointer would be dangling.
-            </p>
-            </p>
-            <hr>
-            <p>
-                While there's no definitive sign that a type is trivially relocatable, certain common cases can be
-                identified:
-            <ol>
-                <li>Types that are <i>trivially copyable</i></li>
-                <li id="static_reflection_detector">Types without special member functions and composed solely of
-                    <i>trivially
-                        relocatable</i> sub-members
-                </li>
-            </ol>
-            </p>
-
-            <p>
-                We can test for the first case using <code>std::is_trivially_copyable</code>.
-                We cannot cover the
-                second case with today's C++. And in any case it would be a
-                very limited solution. For example
-                neither cases cover <code>std::vector</code>, which is
-                trivially relocatable, but not trivially copyable
-                and it does have special member functions.
-            </p>
-            <p>
-                To cover all cases, <a href="https://isocpp.org/files/papers/P1144R8.html">P1144</a>
-                proposes that
-                the user can declare that a type is trivially relocatable.
-            </p>
-            <p>
-                To achieve this, HPX offers the following interface,
-                implemented <a
-                    href="https://github.com/STEllAR-GROUP/hpx/pull/6264/files#diff-4bb96e21b64e86fe4bab527449733bf3bf0e50b6bd9d900c6f1ea5c76599b166"
-                    target="_blank">here</a>:
-            </p>
-            <!-- HTML generated using hilite.me -->
-            <div
-                style="background: #ffffff; overflow:auto;width:auto;border:solid gray;border-width:.1em .1em .1em .8em;padding:.2em .6em;">
-                <pre style="margin: 0; line-height: 125%">HPX_DECLARE_TRIVIALLY_RELOCATABLE(custom_type);</pre>
-            </div>
-
-            <br />
-            Which expands to:
-            <br />
-            <br />
-            <!-- HTML generated using hilite.me -->
-            <div
-                style="background: #ffffff; overflow:auto;width:auto;border:solid gray;border-width:.1em .1em .1em .8em;padding:.2em .6em;">
-                <pre style="margin: 0; line-height: 125%">
-<span style="font-weight: bold">struct</span> hpx::is_trivially_relocatable&lt;custom_type&gt; : std::true_type {};</pre>
-            </div>
-            <br />
-
-            <p>
-                Here, the user is specializing <code>hpx::is_trivially_relocatable&lt;T&gt;</code>
-                for their type.
-                By default, it's true for <i>trivially copyable</i> types, and false otherwise.
-                That way we automatically optimize for all the simple cases,
-                but we also let the user benefit further with their own types.
-            </p>
-            <hr>
-            <p>
-                It is important to note that trivial relocatability is implementation-specific, so HPX can't
-                automatically optimize the relocation of standard types like <code>std::vector</code>. As the standard
-                lacks a way to denote
-                trivial relocatability, the only way to confirm the safety of such optimization is by examining each STL
-                vendor's
-                implementation and labeling the types as trivially relocatable. However, this is impractical
-                due to the high maintenance it would entail. Hence, users must designate types as trivially relocatable.
-            <h3>2&rpar; Applying relocation</h3>
-
-            <p>
-                Let <code>t_buffer</code> be a buffer of <code>n</code>
-                objects of type <code>T</code>, and
-                <code>t_buffer_new</code> be another buffer large enough to
-                fit <code>m</code> &ge; <code>n</code>
-                objects of type <code>T</code>.
-            </p>
-
-            <!-- <div style="text-align: center;">
-                <img src="./img/relocation_before.svg" width="55%" />
-            </div>
-            <br/> -->
-
-            <p>
-                The desired state after the relocation is:
-            <ol>
-                <li><code>t_buffer_new</code> contains the objects
-                    originally in <code>t_buffer</code></li>
-                <li><code>t_buffer</code> can be repurposed or freed
-                    without further cleanup</li>
-            </ol>
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/relocation.svg" width="85%" />
-            </div>
-
-            <br />
-
-            <p>
-                The traditional approach is to <code>move</code> each object
-                from <code>t_buffer</code> to
-                <code>t_buffer_new</code> and <code>destroy</code>
-                the moved-from objects in <code>t_buffer</code>.
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/traditional_relocation.svg" width="55%" />
-            </div>
-
-            <br />
-
-            <p>
-                This amounts to <b>n</b> calls to <code>T</code>'s move-constructor and <b>n</b> and
-                to its destructor. Depending on the type, these operations can be
-                expensive. For example, <samp>clang</samp>'s <code>std::vector</code>
-                will set the <code>data</code> pointer of the moved-from object to <code>nullptr</code>
-                and the <code>size</code> and <code>capacity</code> to <code>0</code>.
-            </p>
-
-            <p>
-                But since we know that <code>std::vector</code> is a
-                trivially relocatable type, we can do better.
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/p1144_relocation.svg" width="55%" />
-            </div>
-            <br />
-            <p>
-                We can simply bitwise-copy the entire buffer
-                from <code>t_buffer</code> to <code>t_buffer_new</code>.
-                This amounts to a single call to <code>memcpy</code> for
-                <code>n*sizeof(T)</code> bytes.
-            </p>
-
-            <p>
-                The interface the user sees is:
-            </p>
-            <pre><samp>uninitialized_relocate_n(t_buffer, n, t_buffer_new);</samp></pre>
-            <p>
-                So the implementation details are hidden from them. Internally, the optimized path will be chosen if all
-                of the following conditions are met:
-            <ol>
-                <li><code>T</code> is trivially relocatable</li>
-                <li><code>T</code> is not volatile (<code>memcpy</code> cannot be used on volatile objects)</li>
-                <li>The buffer is contiguous</li>
-            </ol>
-            </p>
-            <p> As seen
-                <a href="https://github.com/STEllAR-GROUP/hpx/pull/6324/files#diff-06d3de7d6faa25401e983a45de9b0053a3544d35fe407544840b85403a5e52c4"
-                    target="_blank">here</a>.
-            </p>
-
-            <p>
-                Testing this for trivially relocatable STL types, we see that the optimized path is substantially faster.
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/plot_10000.svg" width="80%" />
-                <figcaption>Testing was done on an <a
-                        href="https://ark.intel.com/content/www/us/en/ark/products/92981/intel-xeon-processor-e5-2630-v4-25m-cache-2-20-ghz.html"
-                        target="_blank">Intel Xeon E5-2630 v4</a> machine</figcaption>
-                        The code used for testing and the full results can be found <a href="https://gist.github.com/isidorostsa/7426389295f329fa0feaabb55639d6bb">here</a>
-            </div>
-
-            <br />
-
-            <div
-                style="background: #ffffff; overflow:auto;width:auto;border:solid gray;border-width:.1em .1em .1em .8em;padding:.2em .6em;">
-                <h4>Important note:</h4>
-                The user must not access or destroy the objects in the <b>original</b> buffer. They are either
-                already destroyed or destroying them would ruin the state of the objects in the new buffer.
-            </div>
-
-            <br />
-            <br />
-
-            <h3>3&rpar; HPX bindings and parallelization</h3>
-            <p>
-                It's easy to see that both the traditional and the optimized
-                approach are <a href="https://en.wikipedia.org/wiki/Embarrassingly_parallel"
-                    target="_blank">embarrassingly
-                    parallel</a>. Using HPX's parallelization facilities, we can
-                easily make this into a ready-to-use optimized algorithm. Specifically, the parallelization
-                was achieved using the <code>partitioner_with_cleanup</code> internal facility. The implementation can
-                be
-                seen <a
-                    href="https://github.com/STEllAR-GROUP/hpx/pull/6314/files#diff-58bdc51efae495df9ff3062a2703b081fb3be2a412bad4132adbdf8f8cf5a6dcR306"
-                    target="_blank">here</a>.
-            </p>
-
-            <p>
-                The parallelization yields high observable speedup, as seen in the graph below.
-            </p>
-
-            <div style="text-align: center;">
-                <img src="./img/parallelization_speedup_graph.svg" width="85%" />
-                <figcaption>Testing was done on an <a
-                        href="https://ark.intel.com/content/www/us/en/ark/products/92981/intel-xeon-processor-e5-2630-v4-25m-cache-2-20-ghz.html"
-                        target="_blank">Intel Xeon E5-2630 v4</a> machine</figcaption>
-            </div>
-
-            <br />
-
-            <h2>Implementation</h2>
-
+            <!-- TABLE OF CONTENTS -->
+            <h2>Table of Contents</h2>
             <ul>
-                <li>
-                    <a href="https://github.com/STEllAR-GROUP/hpx/pull/6212" target="_blank">P6212</a>
-                    Was the PR that introduced the notion of <i>relocatability</i> to HPX. It implemented
-                    the <code>hpx::is_relocatable</code> tag, which is a condition different from trivial
-                    relocatability,
-                    but it is needed to ensure that types marked as trivially relocatable are actually legal to move
-                    in the first place.
-                </li>
-                <br />
-                <li>
-                    <a href="https://github.com/STEllAR-GROUP/hpx/pull/6264" target="_blank">
-                        P6264
-                    </a> introduced the notion of <i>trivial relocatability</i> to HPX. It implemented the
-                    <code>hpx::is_trivially_relocatable</code> tag, along with the user interface described above.
-                </li>
-                <br />
-                <li>
-                    <a href="https://github.com/STEllAR-GROUP/hpx/pull/6324" target="_blank">
-                        P6324
-                    </a> implemented the <code>uninitialized_relocate</code> algorithm in a bare-bones fashion, along
-                    with the
-                    <code>relocate_at</code> algorithm, which is the single element version of the former.
-                    It also implemented the method selection logic, using the <code>hpx::is_trivially_relocatable</code>
-                    tag.
-                </li>
-                <br />
-                <li>
-                    <a href="https://github.com/STEllAR-GROUP/hpx/pull/6314" target="_blank">P6314</a> implemented the
-                    HPX bindings and parallelization of the algorithm, following the <a
-                        href="https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1895r0.pdf"
-                        target="_blank">tag_invoke</a>
-                    pattern used throughout HPX. It also implemented the
-                    <code>uninitialized_relocate_n</code>
-                    which differs only in terms of the API.
-                </li>
-                <br />
+                <li><a href="#introduction">Introduction</a></li>
+                <li><a href="#motivation">Motivation</a></li>
+                <li><a href="#design-overview">Design Overview</a></li>
+                <li><a href="#technical-specification">Technical Specification</a></li>
+                <li><a href="#implementation-guidance">Implementation Guidance</a></li>
+                <li><a href="#real-world-examples">Real-World Examples</a></li>
+                <li><a href="#performance-considerations">Performance Considerations</a></li>
+                <li><a href="#design-rationale">Design Rationale</a></li>
+                <li><a href="#best-practices">Best Practices</a></li>
+                <li><a href="#conclusion">Conclusion</a></li>
+                <li><a href="#references">References</a></li>
             </ul>
 
-            <p>Code additions in the above PRs are accompanied with the matching tests.</p>
-
-            <h2>Future work</h2>
-
+            <!-- INTRODUCTION SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="introduction" style="color: #222; font-weight: bold;">Introduction</h2>
             <p>
-                The <a href="https://isocpp.org/files/papers/P1144R8.html">P1144</a> proposal is still active. It's
-                essential to monitor its progress and integrate relevant updates into HPX. While the proposal awaits
-                formal acceptance, prompting it's adoption from the community and even applying its advantages within
-                HPX
-                itself is a great way to help improve our software.
+                The sender/receiver model in <code>stdexec</code> provides a composable framework 
+                for asynchronous computation. However, generic algorithm implementations may not 
+                leverage the full capabilities of specialized execution contexts. Domain customization 
+                bridges this gap by allowing execution contexts to provide optimized implementations 
+                of sender algorithms.
             </p>
 
+            <!-- MOTIVATION SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="motivation" style="color: #222; font-weight: bold;">Motivation</h2>
+            
+            <h3 style="color: #555; font-weight: normal;">Problem Statement</h3>
             <p>
-                Some of the features that are still missing from the HPX implementation are:
+                Consider a parallel execution context that manages a thread pool optimized for 
+                bulk operations. When users compose sender chains involving bulk work:
             </p>
-
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>work<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>schedule(parallel_sched)
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>then(prepare_data)
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>bulk(<span style="color: #00D; font-weight: bold">10000</span>,<span style="color: #BBB"> </span>[](std<span style="color: #333">::</span><span style="color: #339; font-weight: bold">size_t</span><span style="color: #BBB"> </span>i,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>data)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">      </span>process_item(i,<span style="color: #BBB"> </span>data);
+<span style="color: #BBB">    </span>});
+</pre>
+            </div>
+            
+            <p>The generic <code>bulk</code> algorithm may:</p>
             <ul>
-                <li>
-                    Currently, it is not possible to <a href="#static_reflection_detector">infer trivially relocatable
-                        types</a> by analyzing their internal structure. Using some advanced meta-programming and
-                    serialization
-                    techniques, it might be possible to implement a weaker version of this feature, further benefiting
-                    the end user.
-                </li>
-                <br />
-                <li>
-                    There is a part of P1144 that is not yet implemented in HPX. This is the <code>relocate</code>
-                    function,
-                    which requires language features that are not yet available in C++. It provides the interface
-                    <code>T t = std::relocate(&t_old)</code>, which is equivalent to either <code>move</code>-ing
-                    <code>t_old</code> into <code>t</code>, or <code>memcpy</code>-ing it and skipping any
-                    constructor or destructor calls if it is trivially relocatable.
-                </li>
-                <br />
+                <li>Not utilize the thread pool's work-stealing capabilities</li>
+                <li>Create unnecessary intermediate allocations</li>
+                <li>Miss opportunities for vectorization</li>
+                <li>Ignore the execution context's scheduling policies</li>
+            </ul>
+            
+            <h3>Current Limitations (Before)</h3>
+            <p>Without domain customization, bulk operations use generic implementations:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #888">// Generic bulk implementation</span>
+<span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Sender</span>,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Shape</span>,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Func</span><span style="color: #333">&gt;</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>bulk(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd,<span style="color: #BBB"> </span>Shape<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>Func<span style="color: #BBB"> </span>func)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>generic_bulk_sender{
+<span style="color: #BBB">    </span>std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>(snd),<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>func
+<span style="color: #BBB">  </span>};
+<span style="color: #BBB">  </span><span style="color: #888">// Uses default thread spawning, no work-stealing</span>
+<span style="color: #BBB">  </span><span style="color: #888">// No awareness of underlying execution context</span>
+}
+</pre>
+            </div>
+            
+            <p><strong>Problems:</strong></p>
+            <ul>
+                <li>Suboptimal performance on specialized hardware</li>
+                <li>Cannot leverage context-specific optimizations</li>
+                <li>One-size-fits-all approach limits efficiency</li>
+            </ul>
+            
+            <h3>Proposed Approach (After)</h3>
+            <p>With domain customization, execution contexts can provide optimized implementations:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #888">// Custom domain intercepts bulk operations</span>
+<span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">thread_pool_domain</span><span style="color: #BBB"> </span><span style="color: #333">:</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>default_domain<span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span>bulk_sender<span style="color: #BBB"> </span>Sender<span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>optimized_bulk_sender{
+<span style="color: #BBB">      </span>extract_scheduler(snd),
+<span style="color: #BBB">      </span>extract_params(snd)...
+<span style="color: #BBB">    </span>};
+<span style="color: #BBB">    </span><span style="color: #888">// Uses work-stealing, vectorization, NUMA awareness</span>
+<span style="color: #BBB">  </span>}
+};
+</pre>
+            </div>
+            
+            <p><strong>Benefits:</strong></p>
+            <ul>
+                <li>Seamless integration with existing sender chains</li>
+                <li>Context-aware optimizations (NUMA, cache hierarchy)</li>
+                <li>Maintains composability and type safety</li>
             </ul>
 
-            <h2>Special thanks</h2>
-            <p> My deepest thanks go to
-                <a href="https://github.com/gonidelis" target="_blank">Giannis Gonidelis</a>,
-                <a href="https://github.com/hkaiser" target="_blank">Hartmut Kaiser</a>, and
-                <a href="https://github.com/Pansysk75" target="_blank">Panagiotis Syskakis</a>
-                for their mentorship and invaluable insights throughout this project.
-                <br />
+            <!-- DESIGN OVERVIEW SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="design-overview" style="color: #222; font-weight: bold;">Design Overview</h2>
+            
+            <h2 id="fundamentals" style="color: #222; font-weight: bold;">Fundamentals</h2>
+            
+            <p>Domain customization in stdexec operates through a sophisticated interplay of four key components:</p>
+            
+            <div style="text-align: center; margin: 2em 0;">
+                <table style="margin: 0 auto; border-collapse: collapse; border: 2px solid #333; background: #f9f9f9;">
+                    <tr style="background: #e0e0e0;">
+                        <th style="border: 1px solid #333; padding: 12px; font-weight: bold;">Scheduler</th>
+                        <th style="border: 1px solid #333; padding: 12px; font-weight: bold;">Domain</th>
+                    </tr>
+                    <tr>
+                        <td style="border: 1px solid #333; padding: 12px; text-align: center;"><code>get_domain()</code></td>
+                        <td style="border: 1px solid #333; padding: 12px; text-align: center;"><code>transform_sender</code></td>
+                    </tr>
+                    <tr style="background: #e8f4f8;">
+                        <td colspan="2" style="border: 1px solid #333; padding: 12px; text-align: center; font-weight: bold;">Custom Senders</td>
+                    </tr>
+                    <tr style="background: #e8f4f8;">
+                        <td colspan="2" style="border: 1px solid #333; padding: 12px; text-align: center;">Optimized Implementation</td>
+                    </tr>
+                </table>
+            </div>
+            
+            <ol>
+                <li><strong>Domain</strong>: Customization point that transforms senders</li>
+                <li><strong>Scheduler</strong>: Associates with domain via <code>get_domain()</code> query</li>
+                <li><strong>Transform Objects</strong>: Extract and repackage sender parameters</li>
+                <li><strong>Custom Senders</strong>: Provide optimized implementations</li>
+            </ol>
+            
+            <h3 style="color: #555; font-weight: normal;">Transformation Patterns</h3>
+            <p>Domain customization supports two environment patterns based on where schedulers live in the sender/receiver pipeline:</p>
+            
+            <h4>Pattern 1: Completion Scheduler (<code>__completes_on</code>)</h4>
+            <p>The <code>__completes_on&lt;Sender, Scheduler&gt;</code> concept detects whether a sender has a specific scheduler as its completion scheduler. This happens when you call <code>stdexec::schedule(sched)</code> - that scheduler becomes "baked into" the sender chain for all subsequent operations.</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>work<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>schedule(my_sched)<span style="color: #BBB">  </span><span style="color: #888">// Sets completion scheduler</span>
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>bulk(n,<span style="color: #BBB"> </span>func);<span style="color: #BBB">               </span><span style="color: #888">// Transformed by domain</span>
+</pre>
+            </div>
+            
+            <h4>Pattern 2: Receiver Environment (<code>__starts_on</code>)</h4>
+            <p>The <code>__starts_on&lt;Sender, Scheduler, Env&gt;</code> concept detects whether a sender will start execution on a specific scheduler when run in a given environment. This happens when you pass a scheduler to <code>sync_wait()</code> or similar functions - the scheduler becomes part of the receiver environment.</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>work<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>just()<span style="color: #BBB"> </span>
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>bulk(n,<span style="color: #BBB"> </span>func);
+
+stdexec<span style="color: #333">::</span>sync_wait(std<span style="color: #333">::</span>move(work),<span style="color: #BBB"> </span>my_sched);<span style="color: #BBB">  </span><span style="color: #888">// Environment provides scheduler</span>
+</pre>
+            </div>
+
+            <!-- TECHNICAL SPECIFICATION SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="technical-specification" style="color: #222; font-weight: bold;">Technical Specification</h2>
+            
+            <h3 style="color: #555; font-weight: normal;">Understanding Scheduler Detection</h3>
+            <p>Before implementing domain customization, it's crucial to understand how <code>stdexec</code> detects schedulers in the sender/receiver pipeline:</p>
+            
+            <h4 style="color: #777; font-weight: normal;">The <code>__completes_on</code> Concept</h4>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #888">// This sender "completes on" my_scheduler</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>sender<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>schedule(my_scheduler)<span style="color: #BBB">  </span><span style="color: #888">// &lt;-- scheduler here</span>
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>then([](){ <span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span><span style="color: #00D; font-weight: bold">42</span>; });
+
+<span style="color: #888">// Check: does sender complete on my_scheduler? </span>
+<span style="color: #080; font-weight: bold">static_assert</span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">decltype</span>(sender),<span style="color: #BBB"> </span>my_scheduler<span style="color: #333">&gt;</span>);<span style="color: #BBB">  </span><span style="color: #888">// true</span>
+</pre>
+            </div>
+            
+            <p>When you call <code>stdexec::schedule(sched)</code>, that scheduler becomes the "completion scheduler" for the entire sender chain. Any subsequent operations (<code>then</code>, <code>bulk_chunked</code>, etc.) will complete on that scheduler.</p>
+            
+            <h4 style="color: #777; font-weight: normal;">The <code>__starts_on</code> Concept</h4>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #888">// This sender has NO completion scheduler</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>sender<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>just(<span style="color: #00D; font-weight: bold">42</span>)
+<span style="color: #BBB">  </span><span style="color: #333">|</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>bulk_chunked(<span style="color: #00D; font-weight: bold">1000</span>,<span style="color: #BBB"> </span>[](<span style="color: #339; font-weight: bold">int</span><span style="color: #BBB"> </span>i,<span style="color: #BBB"> </span><span style="color: #339; font-weight: bold">int</span><span style="color: #BBB"> </span>val)<span style="color: #BBB"> </span>{<span style="color: #BBB"> </span>work(i,<span style="color: #BBB"> </span>val);<span style="color: #BBB"> </span>});
+
+<span style="color: #888">// But when we sync_wait with a scheduler...</span>
+stdexec<span style="color: #333">::</span>sync_wait(sender,<span style="color: #BBB"> </span>my_scheduler);<span style="color: #BBB">  </span><span style="color: #888">// &lt;-- scheduler in environment</span>
+
+<span style="color: #888">// Check: does sender start on my_scheduler in this environment?</span>
+<span style="color: #080; font-weight: bold">static_assert</span>(stdexec<span style="color: #333">::</span>__starts_on<span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">decltype</span>(sender),<span style="color: #BBB"> </span>my_scheduler,<span style="color: #BBB"> </span>some_env<span style="color: #333">&gt;</span>);<span style="color: #BBB">  </span><span style="color: #888">// true</span>
+</pre>
+            </div>
+            
+            <p>When you pass a scheduler to <code>sync_wait()</code> or similar functions, that scheduler becomes part of the "receiver environment" and will be used to start execution.</p>
+            
+            <h3 style="color: #555; font-weight: normal;">Domain Interface</h3>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">domain_concept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #888">// Transform sender without environment context</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Sender</span><span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span><span style="color: #333">-&gt;</span><span style="color: #BBB"> </span><span style="color: #888">/*sender*/</span>;
+<span style="color: #BBB">  </span>
+<span style="color: #BBB">  </span><span style="color: #888">// Transform sender with environment context  </span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Sender</span>,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Env</span><span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span>Env<span style="color: #333">&amp;</span><span style="color: #BBB"> </span>env)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span><span style="color: #333">-&gt;</span><span style="color: #BBB"> </span><span style="color: #888">/*sender*/</span>;
+};
+</pre>
+            </div>
+            
+            <h3>Scheduler Integration</h3>
+            <p>Schedulers associate with domains via the <code>get_domain</code> query:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">class</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">my_scheduler</span><span style="color: #BBB"> </span>{
+<span style="color: #080; font-weight: bold">public</span><span style="color: #333">:</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>query(stdexec<span style="color: #333">::</span>get_domain_t)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>my_domain{};
+<span style="color: #BBB">  </span>}
+<span style="color: #BBB">  </span>
+<span style="color: #BBB">  </span><span style="color: #888">// ... other scheduler interface</span>
+};
+</pre>
+            </div>
+
+            <!-- IMPLEMENTATION GUIDANCE SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="implementation-guidance" style="color: #222; font-weight: bold;">Implementation Guidance</h2>
+            
+            <div style="text-align: center; margin: 2em 0;">
+                <div style="display: inline-block; text-align: left; background: #f5f5f5; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                    <h4 style="text-align: center; margin-top: 0; color: #333;">Flowchart 1: Sender Interception and Transformation</h4>
+                    <div style="display: flex; flex-direction: column; align-items: center; gap: 15px;">
+                        <div style="background: #fff; border: 2px solid #333; padding: 15px; border-radius: 5px; width: 300px; text-align: center;">
+                            User Writes: <code>schedule(sched) | bulk_chunked(n,f)</code>
+                        </div>
+                        <div style="font-size: 20px; color: #666;">↓</div>
+                        <div style="background: #fff; border: 2px solid #333; padding: 15px; border-radius: 5px; width: 300px; text-align: center;">
+                            Domain Sees: <code>bulk_sender</code>
+                        </div>
+                        <div style="font-size: 20px; color: #666;">↓</div>
+                        <div style="background: #fff; border: 2px solid #333; padding: 15px; border-radius: 5px; width: 300px; text-align: center;">
+                            Transform Object: Extract params & policy
+                        </div>
+                        <div style="font-size: 20px; color: #666;">↓</div>
+                        <div style="background: #fff; border: 2px solid #333; padding: 15px; border-radius: 5px; width: 300px; text-align: center;">
+                            Domain Creates: <code>optimized_bulk_sender</code>
+                        </div>
+                        <div style="font-size: 20px; color: #666;">↓</div>
+                        <div style="background: #e8f4e8; border: 2px solid #333; padding: 15px; border-radius: 5px; width: 300px; text-align: center; font-weight: bold;">
+                            User Gets: Same interface, <strong>MASSIVE speedup!</strong>
+                        </div>
+                    </div>
+                    <p style="text-align: center; margin-bottom: 0; font-style: italic; color: #666;">This shows the main magic of domain customization.</p>
+                </div>
+            </div>
+            
+            <div style="text-align: center; margin: 2em 0;">
+                <div style="display: inline-block; text-align: left; background: #f5f5f5; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                    <h4 style="text-align: center; margin-top: 0; color: #333;">Flowchart 2: Core Components Architecture</h4>
+                    <div style="display: flex; flex-direction: column; align-items: center; gap: 15px; max-width: 450px;">
+                        <!-- Top row: Scheduler queries Domain -->
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <div style="background: #e6f3ff; border: 2px solid #0066cc; padding: 15px; border-radius: 5px; text-align: center; width: 120px;">
+                                <strong>Scheduler</strong>
+                            </div>
+                            <div style="display: flex; flex-direction: column; align-items: center;">
+                                <div style="font-size: 16px; color: #666;">→</div>
+                                <div style="font-size: 12px; color: #666;">queries</div>
+                            </div>
+                            <div style="background: #ffe6e6; border: 2px solid #cc0000; padding: 15px; border-radius: 5px; text-align: center; width: 120px;">
+                                <strong>Domain</strong>
+                            </div>
+                        </div>
+                        
+                        <!-- Arrow down from Domain -->
+                        <div style="display: flex; flex-direction: column; align-items: center;">
+                            <div style="font-size: 20px; color: #666;">↓</div>
+                            <div style="font-size: 12px; color: #666;">uses</div>
+                        </div>
+                        
+                        <!-- Transform Objects -->
+                        <div style="background: #e6ffe6; border: 2px solid #00cc00; padding: 15px; border-radius: 5px; text-align: center; width: 160px;">
+                            <strong>Transform Objects</strong>
+                        </div>
+                        
+                        <!-- Arrow down to Custom Senders -->
+                        <div style="display: flex; flex-direction: column; align-items: center;">
+                            <div style="font-size: 20px; color: #666;">↓</div>
+                            <div style="font-size: 12px; color: #666;">creates</div>
+                        </div>
+                        
+                        <!-- Custom Senders -->
+                        <div style="background: #fff2e6; border: 2px solid #ff9900; padding: 15px; border-radius: 5px; text-align: center; width: 160px;">
+                            <strong>Custom Senders</strong>
+                        </div>
+                        
+                        <!-- Arrow back to Scheduler -->
+                        <div style="display: flex; flex-direction: column; align-items: center; margin-top: 15px;">
+                            <div style="display: flex; align-items: center; gap: 15px;">
+                                <div style="font-size: 20px; color: #666;">↖</div>
+                                <div style="font-size: 12px; color: #666; font-style: italic; text-align: center;">
+                                    Scheduler<br><strong>executes on</strong><br>Custom Senders
+                                </div>
+                                <div style="font-size: 20px; color: #666;">↗</div>
+                            </div>
+                            <div style="font-size: 16px; color: #666; margin-top: 5px;">↑</div>
+                        </div>
+                    </div>
+                    <div style="margin-top: 15px; font-size: 14px; color: #666;">
+                        <div>• Scheduler <strong>queries</strong> Domain</div>
+                        <div>• Domain <strong>uses</strong> Transform Objects</div>
+                        <div>• Transform Objects <strong>create</strong> Custom Senders</div>
+                        <div>• Scheduler <strong>executes on</strong> Custom Senders</div>
+                    </div>
+                    <p style="text-align: center; margin-bottom: 0; font-style: italic; color: #666;">Shows how the 4 key components connect.</p>
+                </div>
+            </div>
+            
+            <h3>Step-by-Step Implementation</h3>
+            
+            <h4>Step 1: Define Your Domain</h4>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 140%;"><span></span><span style="color: #080; font-weight: bold">struct</span> <span style="color: #B06; font-weight: bold">my_domain</span> : stdexec<span style="color: #333">::</span>default_domain {
+  <span style="color: #888">// Constrain which senders to transform</span>
+  <span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span> <span style="color: #B06; font-weight: bold">Sender</span><span style="color: #333">&gt;</span>
+  <span style="color: #080; font-weight: bold">concept</span> transformable_sender = 
+    stdexec<span style="color: #333">::</span>sender_expr_for<span style="color: #333">&lt;</span>Sender, stdexec<span style="color: #333">::</span>bulk_chunked_t<span style="color: #333">&gt;</span> <span style="color: #333">||</span>
+    stdexec<span style="color: #333">::</span>sender_expr_for<span style="color: #333">&lt;</span>Sender, stdexec<span style="color: #333">::</span>bulk_unchunked_t<span style="color: #333">&gt;</span>;
+    
+  <span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span>transformable_sender Sender<span style="color: #333">&gt;</span>
+  <span style="color: #080; font-weight: bold">auto</span> transform_sender(Sender<span style="color: #333">&amp;&amp;</span> snd) <span style="color: #080; font-weight: bold">const</span> <span style="color: #080; font-weight: bold">noexcept</span>;
+  
+  <span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span>transformable_sender Sender, <span style="color: #080; font-weight: bold">typename</span> <span style="color: #B06; font-weight: bold">Env</span><span style="color: #333">&gt;</span>
+  <span style="color: #080; font-weight: bold">auto</span> transform_sender(Sender<span style="color: #333">&amp;&amp;</span> snd, <span style="color: #080; font-weight: bold">const</span> Env<span style="color: #333">&amp;</span> env) <span style="color: #080; font-weight: bold">const</span> <span style="color: #080; font-weight: bold">noexcept</span>;
+};
+</pre>
+            </div>
+            
+            <h4 style="color: #777; font-weight: normal;">Step 2: Implement Transform Objects</h4>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">transform_bulk</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Data</span>,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Previous</span><span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">operator</span>()(stdexec<span style="color: #333">::</span>bulk_chunked_t,<span style="color: #BBB"> </span>Data<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>data,<span style="color: #BBB"> </span>Previous<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>prev)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>[policy,<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>func]<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Data<span style="color: #333">&gt;</span>(data);
+<span style="color: #BBB">    </span>
+<span style="color: #BBB">    </span><span style="color: #888">// Extract execution policy</span>
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">using</span><span style="color: #BBB"> </span>policy_t<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>std<span style="color: #333">::</span>remove_cvref_t<span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">decltype</span>(policy.__get())<span style="color: #333">&gt;</span>;
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span><span style="color: #339; font-weight: bold">bool</span><span style="color: #BBB"> </span>parallel<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>std<span style="color: #333">::</span>same_as<span style="color: #333">&lt;</span>policy_t,<span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>parallel_policy<span style="color: #333">&gt;</span>;
+<span style="color: #BBB">    </span>
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>my_bulk_sender<span style="color: #333">&lt;</span><span style="color: #888">/*chunked=*/</span><span style="color: #080; font-weight: bold">false</span>,<span style="color: #BBB"> </span>Previous,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">decltype</span>(shape),<span style="color: #BBB"> </span>
+<span style="color: #BBB">                         </span><span style="color: #080; font-weight: bold">decltype</span>(func),<span style="color: #BBB"> </span>parallel<span style="color: #333">&gt;</span>{
+<span style="color: #BBB">      </span>scheduler_,<span style="color: #BBB"> </span>std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Previous<span style="color: #333">&gt;</span>(prev),<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>std<span style="color: #333">::</span>move(func)
+<span style="color: #BBB">    </span>};
+<span style="color: #BBB">  </span>}
+<span style="color: #BBB">  </span>
+<span style="color: #BBB">  </span>my_scheduler<span style="color: #BBB"> </span>scheduler_;
+};
+</pre>
+            </div>
+            
+            <h4>Step 3: Complete Domain Implementation</h4>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">template</span><span style="color: #BBB"> </span><span style="color: #333">&lt;</span>my_domain<span style="color: #333">::</span>transformable_sender<span style="color: #BBB"> </span>Sender<span style="color: #333">&gt;</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>my_domain<span style="color: #333">::</span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #888">// Case 1: Scheduler in sender chain</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">if</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>my_scheduler<span style="color: #333">&gt;</span>)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>sched<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>get_completion_scheduler<span style="color: #333">&lt;</span>stdexec<span style="color: #333">::</span>set_value_t<span style="color: #333">&gt;</span>(
+<span style="color: #BBB">      </span>stdexec<span style="color: #333">::</span>get_env(snd));
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>__sexpr_apply(
+<span style="color: #BBB">      </span>std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>(snd),<span style="color: #BBB"> </span>transform_bulk{sched});
+<span style="color: #BBB">  </span>}<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">else</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">static_assert</span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>my_scheduler<span style="color: #333">&gt;</span>,
+<span style="color: #BBB">      </span><span style="color: #BA2121">"No my_scheduler found in sender's completion environment"</span>);
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>not_a_sender<span style="color: #333">&lt;</span>stdexec<span style="color: #333">::</span>__name_of<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;&gt;</span>{};
+<span style="color: #BBB">  </span>}
+}
+</pre>
+            </div>
+            
+            <h3>Error Handling Patterns</h3>
+            <p>For unsupported configurations, provide clear diagnostics:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Sender</span><span style="color: #333">&gt;</span>
+<span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">not_a_sender</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">using</span><span style="color: #BBB"> </span>sender_concept<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>sender_t;
+<span style="color: #BBB">  </span>
+<span style="color: #BBB">  </span><span style="color: #888">// Note: static_assert(false) may not work in all compiler contexts</span>
+<span style="color: #BBB">  </span><span style="color: #888">// Consider using static_assert with dependent condition instead</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">static_assert</span>(std<span style="color: #333">::</span>is_void_v<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>,<span style="color: #BBB"> </span>
+<span style="color: #BBB">    </span><span style="color: #BA2121">"Sender cannot be optimized: no compatible scheduler found"</span>);
+};
+</pre>
+            </div>
+            
+            <p><strong>Important Notes:</strong></p>
+            <ul>
+                <li><strong>Compiler compatibility:</strong> The pattern <code>static_assert(false)</code> may not work consistently across all compilers. Using a dependent condition like <code>std::is_void_v&lt;Sender&gt;</code> ensures the assertion is template-dependent and properly delayed.</li>
+                <li><strong>SFINAE considerations:</strong> The <code>not_a_sender</code> approach works well when you want hard compilation errors. For SFINAE-friendly detection where you want overloads to be quietly removed from consideration, use concepts or <code>std::enable_if</code> instead.</li>
+                <li><strong>Alternative approaches:</strong> Consider using <code>requires</code> clauses on the transform functions rather than error types for cleaner diagnostics.</li>
+            </ul>
+
+            <!-- REAL-WORLD EXAMPLES SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="real-world-examples" style="color: #222; font-weight: bold;">Real-World Examples</h2>
+            
+            <h3>System Context (stdexec)</h3>
+            <p>The system context implementation demonstrates production-quality domain customization:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">__parallel_scheduler_domain</span><span style="color: #BBB"> </span><span style="color: #333">:</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>default_domain<span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span>__bulk_chunked_or_unchunked<span style="color: #BBB"> </span>Sender<span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>__sndr)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">if</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>parallel_scheduler<span style="color: #333">&gt;</span>)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">      </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>__sched<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>get_completion_scheduler<span style="color: #333">&lt;</span>stdexec<span style="color: #333">::</span>set_value_t<span style="color: #333">&gt;</span>(
+<span style="color: #BBB">        </span>stdexec<span style="color: #333">::</span>get_env(__sndr));
+<span style="color: #BBB">      </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>__sexpr_apply(
+<span style="color: #BBB">        </span><span style="color: #080; font-weight: bold">static_cast</span><span style="color: #333">&lt;</span>Sender<span style="color: #333">&amp;&amp;&gt;</span>(__sndr),<span style="color: #BBB"> </span>
+<span style="color: #BBB">        </span>__transform_parallel_bulk_sender{__sched});
+<span style="color: #BBB">    </span>}<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">else</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">      </span><span style="color: #080; font-weight: bold">static_assert</span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>parallel_scheduler<span style="color: #333">&gt;</span>,
+<span style="color: #BBB">        </span><span style="color: #BA2121">"No parallel_scheduler instance found"</span>);
+<span style="color: #BBB">      </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>__not_a_sender<span style="color: #333">&lt;</span>stdexec<span style="color: #333">::</span>__name_of<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;&gt;</span>();
+<span style="color: #BBB">    </span>}
+<span style="color: #BBB">  </span>}
+};
+</pre>
+            </div>
+            
+            <p><strong>Key Features:</strong></p>
+            <ul>
+                <li>Precise sender matching using concepts</li>
+                <li>Compile-time error diagnostics</li>
+                <li>Integration with backend abstraction layer</li>
+                <li>Support for both chunked and unchunked bulk operations</li>
+            </ul>
+            
+            <h3>HPX Thread Pool Scheduler</h3>
+            <p>HPX provides another excellent example with policy-aware optimization:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">Policy</span><span style="color: #333">&gt;</span><span style="color: #BBB">  </span>
+<span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">thread_pool_domain</span><span style="color: #BBB"> </span><span style="color: #333">:</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>default_domain<span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">template</span><span style="color: #333">&lt;</span>__bulk_chunked_or_unchunked<span style="color: #BBB"> </span>Sender<span style="color: #333">&gt;</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>sndr)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>[tag,<span style="color: #BBB"> </span>data,<span style="color: #BBB"> </span>child]<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>sndr;
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>[pol,<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>f]<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>data;
+<span style="color: #BBB">    </span>
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>hpx<span style="color: #333">::</span>execution<span style="color: #333">::</span>experimental<span style="color: #333">::</span>detail<span style="color: #333">::</span>
+<span style="color: #BBB">      </span>thread_pool_bulk_sender<span style="color: #333">&lt;</span>Policy,<span style="color: #BBB"> </span><span style="color: #888">/*...*/</span><span style="color: #333">&gt;</span>{
+<span style="color: #BBB">        </span>HPX_MOVE(sched),<span style="color: #BBB"> </span>child,<span style="color: #BBB"> </span>shape,<span style="color: #BBB"> </span>f
+<span style="color: #BBB">      </span>};
+<span style="color: #BBB">  </span>}
+<span style="color: #BBB">  </span>
+<span style="color: #BBB">  </span>thread_pool_scheduler<span style="color: #333">&lt;</span>Policy<span style="color: #333">&gt;</span><span style="color: #BBB"> </span>sched;
+};
+</pre>
+            </div>
+            
+            <p><strong>Advantages:</strong></p>
+            <ul>
+                <li>Policy-driven optimization selection</li>
+                <li>Structured binding for clean parameter extraction</li>
+                <li>Integration with HPX's sophisticated work-stealing runtime</li>
+            </ul>
+
+            <!-- PERFORMANCE CONSIDERATIONS SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="performance-considerations" style="color: #222; font-weight: bold;">Performance Considerations</h2>
+            
+            <h3>Compilation Impact</h3>
+            <p>Domain customization operates entirely at compile-time:</p>
+            <ul>
+                <li><strong>Zero runtime overhead</strong> for transformation logic</li>
+                <li><strong>Template instantiation cost</strong> proportional to sender complexity</li>
+                <li><strong>Improved codegen</strong> through context-specific optimizations</li>
+            </ul>
+            
+            <h3>Memory Efficiency</h3>
+            <p>Domain customization enables:</p>
+            <ul>
+                <li><strong>Allocation elimination</strong> through in-place execution</li>
+                <li><strong>Cache-friendly layouts</strong> via memory pool integration</li>
+                <li><strong>NUMA optimization</strong> through topology-aware scheduling</li>
+            </ul>
+
+            <!-- DESIGN RATIONALE SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="design-rationale" style="color: #222; font-weight: bold;">Design Rationale</h2>
+            
+            <h3>Why Two Transform Overloads?</h3>
+            <p>The dual overload design handles two distinct composition patterns based on the scheduler detection concepts:</p>
+            
+            <div style="text-align: center; margin: 2em 0;">
+                <div style="display: inline-block; background: #f9f9f9; padding: 20px; border-radius: 8px; border: 1px solid #ddd;">
+                    <h4 style="margin: 0 0 20px 0; color: #333;">Transformation Patterns</h4>
+                    
+                    <div style="display: flex; gap: 40px; align-items: flex-start; max-width: 600px;">
+                        <!-- Pattern 1 -->
+                        <div style="flex: 1;">
+                            <div style="background: #fff; border: 1px solid #ccc; padding: 15px; border-radius: 5px;">
+                                <h5 style="margin: 0 0 10px 0; color: #333;">Pattern 1: <code>__completes_on</code></h5>
+                                <div style="font-size: 14px; color: #666; margin-bottom: 15px;">Scheduler in sender chain</div>
+                                
+                                <div style="display: flex; flex-direction: column; gap: 8px; align-items: center;">
+                                    <div style="background: #f5f5f5; border: 1px solid #ccc; padding: 8px; border-radius: 3px; width: 100%; text-align: center; font-size: 12px;">
+                                        <code>schedule(sched)</code>
+                                    </div>
+                                    <div style="color: #666;">↓</div>
+                                    <div style="background: #f5f5f5; border: 1px solid #ccc; padding: 8px; border-radius: 3px; width: 100%; text-align: center; font-size: 12px;">
+                                        <code>| bulk_chunked(n,f)</code>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Pattern 2 -->
+                        <div style="flex: 1;">
+                            <div style="background: #fff; border: 1px solid #ccc; padding: 15px; border-radius: 5px;">
+                                <h5 style="margin: 0 0 10px 0; color: #333;">Pattern 2: <code>__starts_on</code></h5>
+                                <div style="font-size: 14px; color: #666; margin-bottom: 15px;">Scheduler in environment</div>
+                                
+                                <div style="display: flex; flex-direction: column; gap: 8px; align-items: center;">
+                                    <div style="background: #f5f5f5; border: 1px solid #ccc; padding: 8px; border-radius: 3px; width: 100%; text-align: center; font-size: 12px;">
+                                        <code>just(42) | bulk_chunked(n,f)</code>
+                                    </div>
+                                    <div style="color: #666;">↓</div>
+                                    <div style="background: #f5f5f5; border: 1px solid #ccc; padding: 8px; border-radius: 3px; width: 100%; text-align: center; font-size: 12px;">
+                                        <code>sync_wait(work, sched)</code>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <p style="margin: 15px 0 0 0; font-size: 14px; color: #666;">
+                        Your domain must check both patterns to catch all optimization opportunities.
+                    </p>
+                </div>
+            </div>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #888">// Pattern 1: Scheduler in sender chain (__completes_on)</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>work1<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>schedule(my_sched)<span style="color: #BBB"> </span><span style="color: #333">|</span><span style="color: #BBB"> </span>algorithm(...);
+
+<span style="color: #888">// Pattern 2: Scheduler in execution context (__starts_on)  </span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>work2<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>algorithm(...);
+stdexec<span style="color: #333">::</span>sync_wait(work2,<span style="color: #BBB"> </span>my_sched);
+</pre>
+            </div>
+            
+            <p>Your domain must check both cases to catch all optimization opportunities:</p>
+            
+            <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
+                <pre style="margin: 0; line-height: 125%;"><span></span><span style="color: #080; font-weight: bold">template</span><span style="color: #BBB"> </span><span style="color: #333">&lt;</span>bulk_sender<span style="color: #BBB"> </span>Sender<span style="color: #333">&gt;</span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #888">// Case 1: Scheduler in sender chain</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">if</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>my_scheduler<span style="color: #333">&gt;</span>)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>sched<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>get_completion_scheduler<span style="color: #333">&lt;</span>stdexec<span style="color: #333">::</span>set_value_t<span style="color: #333">&gt;</span>(
+<span style="color: #BBB">      </span>stdexec<span style="color: #333">::</span>get_env(snd));
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>optimize_with_scheduler(std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>(snd),<span style="color: #BBB"> </span>sched);
+<span style="color: #BBB">  </span>}
+<span style="color: #BBB">  </span><span style="color: #888">// Case 1 failed - no optimization possible</span>
+}
+
+<span style="color: #080; font-weight: bold">template</span><span style="color: #BBB"> </span><span style="color: #333">&lt;</span>bulk_sender<span style="color: #BBB"> </span>Sender,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">typename</span><span style="color: #BBB"> </span>Env<span style="color: #333">&gt;</span><span style="color: #BBB">  </span>
+<span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>transform_sender(Sender<span style="color: #333">&amp;&amp;</span><span style="color: #BBB"> </span>snd,<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span>Env<span style="color: #333">&amp;</span><span style="color: #BBB"> </span>env)<span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">const</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">noexcept</span><span style="color: #BBB"> </span>{
+<span style="color: #BBB">  </span><span style="color: #888">// Case 1: Still try completion scheduler first</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">if</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span>(stdexec<span style="color: #333">::</span>__completes_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>my_scheduler<span style="color: #333">&gt;</span>)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #888">// Same as above...</span>
+<span style="color: #BBB">  </span>}<span style="color: #BBB"> </span>
+<span style="color: #BBB">  </span><span style="color: #888">// Case 2: Scheduler in receiver environment</span>
+<span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">else</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">if</span><span style="color: #BBB"> </span><span style="color: #080; font-weight: bold">constexpr</span><span style="color: #BBB"> </span>(stdexec<span style="color: #333">::</span>__starts_on<span style="color: #333">&lt;</span>Sender,<span style="color: #BBB"> </span>my_scheduler,<span style="color: #BBB"> </span>Env<span style="color: #333">&gt;</span>)<span style="color: #BBB"> </span>{
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">auto</span><span style="color: #BBB"> </span>sched<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>get_scheduler(env);
+<span style="color: #BBB">    </span><span style="color: #080; font-weight: bold">return</span><span style="color: #BBB"> </span>optimize_with_scheduler(std<span style="color: #333">::</span>forward<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>(snd),<span style="color: #BBB"> </span>sched);
+<span style="color: #BBB">  </span>}
+<span style="color: #BBB">  </span><span style="color: #888">// Both cases failed - no optimization possible</span>
+}
+</pre>
+            </div>
+            
+            <p><strong>Key Insight:</strong></p>
+            <ul>
+                <li><code>__completes_on</code>: Scheduler is "baked into" the sender chain</li>
+                <li><code>__starts_on</code>: Scheduler comes from the execution environment</li>
+                <li>Domain customization: Must check both to catch all optimization opportunities!</li>
+            </ul>
+            
+            <h3>Why <code>__sexpr_apply</code>?</h3>
+            <p>Using <code>__sexpr_apply</code> instead of direct structured binding provides:</p>
+            <ul>
+                <li><strong>Type safety</strong> through proper forwarding</li>
+                <li><strong>Extensibility</strong> for future sender expression formats</li>
+                <li><strong>Consistent interface</strong> across different sender types</li>
+            </ul>
+            
+            <h3 style="color: #555; font-weight: normal;">Error Handling Philosophy</h3>
+            <p>Compile-time errors prevent runtime failures:</p>
+            <ul>
+                <li><strong>Static assertions</strong> provide clear diagnostics</li>
+                <li><strong><code>not_a_sender</code> types</strong> enable SFINAE-friendly detection</li>
+                <li><strong>Graceful degradation</strong> when optimization unavailable</li>
+            </ul>
+
+            <!-- BEST PRACTICES SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="best-practices" style="color: #222; font-weight: bold;">Best Practices</h2>
+            
+            <h3>Domain Design</h3>
+            <p><strong>Do:</strong></p>
+            <ul>
+                <li>Inherit from <code>stdexec::default_domain</code></li>
+                <li>Use concepts for precise sender matching</li>
+                <li>Implement both transform overloads</li>
+                <li>Provide clear error messages</li>
+            </ul>
+            
+            <p><strong>Don't:</strong></p>
+            <ul>
+                <li>Transform senders you don't optimize</li>
+                <li>Break sender semantic contracts</li>
+                <li>Ignore lifetime and forwarding rules</li>
+            </ul>
+            
+            <h3>Scheduler Integration</h3>
+            <p><strong>Do:</strong></p>
+            <ul>
+                <li>Associate domain via <code>get_domain()</code> query</li>
+                <li>Support standard completion signatures</li>
+                <li>Maintain environment forwarding</li>
+            </ul>
+            
+            <p><strong>Don't:</strong></p>
+            <ul>
+                <li>Assume specific sender structures</li>
+                <li>Couple tightly to implementation details</li>
+            </ul>
+
+            <!-- CONCLUSION SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="conclusion" style="color: #222; font-weight: bold;">Conclusion</h2>
             <p>
-                Additionally, I'd like to express my gratitude to P1144's author,
-                <a href="https://quuxplusone.github.io/blog/" target="_blank">Arthur O'Dwyer</a>,
-                not only for his pivotal code reviews and insights but also for pioneering the proposal itself.
+                Domain customization in <code>stdexec</code> provides a powerful mechanism for execution 
+                context optimization while preserving composability. The design enables substantial 
+                performance improvements through context-aware algorithm implementations.
             </p>
+            
+            <p><strong>Key takeaways:</strong></p>
+            <ul>
+                <li><strong>Zero-cost abstraction</strong>: Compile-time transformation with no runtime overhead</li>
+                <li><strong>Maintained composability</strong>: Optimizations are transparent to user code</li>
+                <li><strong>Production ready</strong>: Successfully deployed in <code>stdexec</code> and HPX</li>
+            </ul>
+            
+            <p>
+                Scheduler authors should leverage domain customization to unlock the full performance 
+                potential of their execution contexts while maintaining the elegant composability that 
+                makes sender/receiver programming so powerful.
+            </p>
+
+            <!-- REFERENCES SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="references" style="color: #222; font-weight: bold;">References</h2>
+            <ol>
+                <li><strong>[P2300R10]</strong> <a href="https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html" target="_blank"><code>std::execution</code> -- Structured Concurrency</a></li>
+                <li><strong>[stdexec]</strong> <a href="https://github.com/NVIDIA/stdexec" target="_blank">NVIDIA stdexec - Reference implementation</a></li>
+                <li><strong>[HPX]</strong> <a href="https://stellar-group.org/libraries/hpx/" target="_blank">HPX - High Performance ParalleX runtime system</a></li>
+                <li><strong>[System Context]</strong> <a href="https://github.com/NVIDIA/stdexec/blob/d933a2f8124154e83c25c98dfbe8e313bec0b945/include/exec/system_context.hpp" target="_blank">Production domain customization example in stdexec</a></li>
+            </ol>
         </section>
+
+        <!-- FOOTER SECTION -->
         <footer>
             <p>
-                <small>Hosted on GitHub Pages &mdash; Theme by
+                <small>
+                    Hosted on GitHub Pages &mdash; Theme by
                     <a href="https://github.com/orderedlist" target="_blank">orderedlist</a><br />
-                    Article template by <a href="https://isuckatcs.github.io/gsoc2022/"
-                        target="_blank">isuckatcs</a><br /><br />
-                    The benchmarks were generated using the High Performance Computing Infrastructure at Aristotle
-                    University of Thessaloniki (AUTh).
+                    Article template by <a href="https://isuckatcs.github.io/gsoc2022/" target="_blank">isuckatcs</a><br /><br />
                 </small>
             </p>
         </footer>
     </div>
+
     <script src="javascripts/scale.fix.js"></script>
 </body>
 
