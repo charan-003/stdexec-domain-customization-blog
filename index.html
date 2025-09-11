@@ -33,7 +33,7 @@
             <h3>
                 <strong>Design and Implementation Guide</strong>
                 @
-                <strong>2024</strong>
+                <strong>2025</strong>
             </h3>
 
             <p>
@@ -52,7 +52,7 @@
             <!-- ABSTRACT SECTION -->
             <h2>Abstract</h2>
             <p>
-                This paper presents a comprehensive guide to domain customization in <code>stdexec</code>, 
+                This paper provides a comprehensive guide to domain customization in <code>stdexec</code>, 
                 enabling scheduler authors to provide optimized implementations of sender algorithms. 
                 Domain customization allows execution contexts to intercept and transform sender 
                 expressions before they are connected to receivers, enabling substantial performance 
@@ -72,6 +72,7 @@
                 <li><a href="#design-rationale">Design Rationale</a></li>
                 <li><a href="#best-practices">Best Practices</a></li>
                 <li><a href="#conclusion">Conclusion</a></li>
+                <li><a href="#special-thanks">Special Thanks</a></li>
                 <li><a href="#references">References</a></li>
             </ul>
 
@@ -136,7 +137,7 @@
                 <li>One-size-fits-all approach limits efficiency</li>
             </ul>
             
-            <h3>Proposed Approach (After)</h3>
+            <h3>Domain Customization Approach (After)</h3>
             <p>With domain customization, execution contexts can provide optimized implementations:</p>
             
             <div style="background: transparent; overflow:auto;width:auto;border:none;padding:.2em .6em;">
@@ -452,8 +453,8 @@ stdexec<span style="color: #333">::</span>sync_wait(sender,<span style="color: #
 <span style="color: #080; font-weight: bold">struct</span><span style="color: #BBB"> </span><span style="color: #B06; font-weight: bold">not_a_sender</span><span style="color: #BBB"> </span>{
 <span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">using</span><span style="color: #BBB"> </span>sender_concept<span style="color: #BBB"> </span><span style="color: #333">=</span><span style="color: #BBB"> </span>stdexec<span style="color: #333">::</span>sender_t;
 <span style="color: #BBB">  </span>
-<span style="color: #BBB">  </span><span style="color: #888">// Note: static_assert(false) may not work in all compiler contexts</span>
-<span style="color: #BBB">  </span><span style="color: #888">// Consider using static_assert with dependent condition instead</span>
+<span style="color: #BBB">  </span>  <span style="color: #888">// Note: static_assert(false) may not work in all compiler contexts</span>
+<span style="color: #BBB">  </span><span style="color: #888">// Use static_assert with dependent condition instead</span>
 <span style="color: #BBB">  </span><span style="color: #080; font-weight: bold">static_assert</span>(std<span style="color: #333">::</span>is_void_v<span style="color: #333">&lt;</span>Sender<span style="color: #333">&gt;</span>,<span style="color: #BBB"> </span>
 <span style="color: #BBB">    </span><span style="color: #BA2121">"Sender cannot be optimized: no compatible scheduler found"</span>);
 };
@@ -464,7 +465,7 @@ stdexec<span style="color: #333">::</span>sync_wait(sender,<span style="color: #
             <ul>
                 <li><strong>Compiler compatibility:</strong> The pattern <code>static_assert(false)</code> may not work consistently across all compilers. Using a dependent condition like <code>std::is_void_v&lt;Sender&gt;</code> ensures the assertion is template-dependent and properly delayed.</li>
                 <li><strong>SFINAE considerations:</strong> The <code>not_a_sender</code> approach works well when you want hard compilation errors. For SFINAE-friendly detection where you want overloads to be quietly removed from consideration, use concepts or <code>std::enable_if</code> instead.</li>
-                <li><strong>Alternative approaches:</strong> Consider using <code>requires</code> clauses on the transform functions rather than error types for cleaner diagnostics.</li>
+                <li><strong>Alternative approaches:</strong> You can use <code>requires</code> clauses on the transform functions rather than error types for cleaner diagnostics.</li>
             </ul>
 
             <!-- REAL-WORLD EXAMPLES SECTION -->
@@ -720,9 +721,18 @@ stdexec<span style="color: #333">::</span>sync_wait(work2,<span style="color: #B
             </ul>
             
             <p>
-                Scheduler authors should leverage domain customization to unlock the full performance 
+                Scheduler authors can leverage domain customization to unlock the full performance 
                 potential of their execution contexts while maintaining the elegant composability that 
                 makes sender/receiver programming so powerful.
+            </p>
+
+            <!-- SPECIAL THANKS SECTION -->
+            <hr style="border: none; height: 2px; background: #333; margin: 2em 0;">
+            <h2 id="special-thanks" style="color: #222; font-weight: bold;">Special Thanks</h2>
+            <p>
+                My deepest thanks go to <a href="https://github.com/hkaiser" target="_blank"><strong>Hartmut Kaiser</strong></a> 
+                and <a href="https://github.com/isidorostsa" target="_blank"><strong>Isidoros Tsaousis-Seiras</strong></a> 
+                for their mentorship and invaluable insights throughout this project.
             </p>
 
             <!-- REFERENCES SECTION -->
